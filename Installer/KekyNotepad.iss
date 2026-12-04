@@ -1,4 +1,4 @@
-﻿; Keky Notepad installer. Build: dotnet publish -p:PublishProfile=Portable, then compile this with ISCC.
+﻿; Keky Notepad installer. Build: dotnet publish -p:PublishProfile=Setup, then compile this with ISCC.
 #define AppName "Keky Notepad"
 #define AppExe "KekyNotepad.exe"
 #define AppVersion "1.2.0"
@@ -9,7 +9,7 @@
 #ifndef OutName
 #define OutName "KekyNotepad-Setup"
 #endif
-#define Source "..\bin\Portable"
+#define Source "..\bin\Publish"
 
 [Setup]
 AppId={{{#AppGuid}

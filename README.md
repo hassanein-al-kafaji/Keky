@@ -102,10 +102,8 @@
 # تشغيل للتطوير
 dotnet run
 
-# نسخة مستقلة (ملف واحد يتضمن .NET)
-dotnet publish -p:PublishProfile=Portable
-
 # المثبّت (يتطلب Inno Setup 6)
+dotnet publish -p:PublishProfile=Setup
 ISCC Installer\KekyNotepad.iss
 ```
 
@@ -188,10 +186,8 @@ Requirements: Windows 10/11 (x64) and the [.NET 8 SDK](https://dotnet.microsoft.
 # run for development
 dotnet run
 
-# self-contained single-file build (includes .NET)
-dotnet publish -p:PublishProfile=Portable
-
 # installer (needs Inno Setup 6)
+dotnet publish -p:PublishProfile=Setup
 ISCC Installer\KekyNotepad.iss
 ```
 
