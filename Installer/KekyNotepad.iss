@@ -1,8 +1,8 @@
 ﻿; Keky Notepad installer. Build: dotnet publish -p:PublishProfile=Portable, then compile this with ISCC.
 #define AppName "Keky Notepad"
 #define AppExe "KekyNotepad.exe"
-#define AppVersion "1.0.0"
-#define AppUrl ""
+#define AppVersion "1.2.0"
+#define AppUrl "https://github.com/hassanein-al-kafaji/Keky"
 #ifndef AppGuid
 #define AppGuid "6B1F3C52-7E0A-4B6D-9A41-4B454B594E50}"
 #endif
@@ -37,6 +37,8 @@ ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 ChangesEnvironment=yes
+; Tells Explorer to refresh its icon cache, otherwise shortcuts can show a blank white icon after (re)install.
+ChangesAssociations=yes
 WizardStyle=modern
 DisableWelcomePage=no
 LicenseFile=..\Tools\licenses\scrcpy-LICENSE.txt
@@ -110,6 +112,8 @@ Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Control\Session Manager\Environmen
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{cm:AppDisplay}}"; Flags: nowait postinstall skipifsilent
+; In-app update (silent install with /UPDATE=1): reopen the program when done.
+Filename: "{app}\{#AppExe}"; Flags: nowait; Check: IsUpdate
 
 [UninstallRun]
 ; Stop everything that keeps files locked, so nothing is left behind.
@@ -121,6 +125,22 @@ Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM {#AppExe}"; Flags: runhidden
 Type: filesandordirs; Name: "{app}"
 
 [Code]
+function IsUpdate(): Boolean;
+begin
+  Result := ExpandConstant('{param:UPDATE|0}') = '1';
+end;
+
+{ adb keeps running in the background and locks the files being replaced. }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Code: Integer;
+begin
+  Result := '';
+  if FileExists(ExpandConstant('{app}\scrcpy\adb.exe')) then
+    Exec(ExpandConstant('{app}\scrcpy\adb.exe'), 'kill-server', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM scrcpy.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
 function PathKey(): string;
 begin
   if IsAdminInstallMode then

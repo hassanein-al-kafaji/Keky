@@ -85,13 +85,6 @@ internal sealed class LineNumberGutter : Control
             graphics.FillRectangle(back, ClientRectangle);
         }
 
-        using (var border = new Pen(_theme.Border))
-        {
-            var gapEdge = Px(14);
-            var x = Dock == DockStyle.Right ? gapEdge : Width - gapEdge - 1;
-            graphics.DrawLine(border, x, 0, x, Height);
-        }
-
         if (IsGone || !_editor.IsHandleCreated)
         {
             return;

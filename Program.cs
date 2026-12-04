@@ -13,6 +13,7 @@ internal static class Program
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
 
+        Services.Updater.SelfTest();
         Application.Run(new MainForm());
     }
 }

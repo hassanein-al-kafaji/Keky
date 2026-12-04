@@ -50,32 +50,32 @@ public sealed class AppTheme
         Key = "light",
         IsDark = false,
 
-        Window = Color.FromArgb(243, 243, 243),
-        MenuBack = Color.FromArgb(250, 250, 250),
+        Window = Color.FromArgb(238, 238, 240),
+        MenuBack = Color.FromArgb(252, 252, 252),
         MenuFore = Color.FromArgb(32, 32, 32),
-        MenuHover = Color.FromArgb(229, 238, 248),
+        MenuHover = Color.FromArgb(236, 238, 242),
 
-        ToolBack = Color.FromArgb(245, 245, 245),
-        ToolFore = Color.FromArgb(32, 32, 32),
+        ToolBack = Color.FromArgb(247, 247, 248),
+        ToolFore = Color.FromArgb(32, 32, 36),
 
         EditorBack = Color.White,
         EditorFore = Color.FromArgb(30, 30, 30),
         EditorSelection = Color.FromArgb(173, 214, 255),
 
-        TabStripBack = Color.FromArgb(236, 236, 236),
+        TabStripBack = Color.FromArgb(238, 238, 240),
         TabActiveBack = Color.White,
-        TabInactiveBack = Color.FromArgb(226, 226, 226),
-        TabHoverBack = Color.FromArgb(245, 245, 245),
+        TabInactiveBack = Color.FromArgb(232, 232, 235),
+        TabHoverBack = Color.FromArgb(226, 226, 230),
         TabActiveFore = Color.FromArgb(16, 16, 16),
-        TabInactiveFore = Color.FromArgb(82, 82, 82),
+        TabInactiveFore = Color.FromArgb(96, 96, 102),
         CloseHoverBack = Color.FromArgb(196, 43, 28),
 
-        StatusBack = Color.FromArgb(0, 122, 204),
-        StatusFore = Color.White,
+        StatusBack = Color.FromArgb(238, 238, 240),
+        StatusFore = Color.FromArgb(96, 96, 102),
 
-        Border = Color.FromArgb(200, 200, 200),
+        Border = Color.FromArgb(220, 220, 225),
         Accent = Color.FromArgb(0, 103, 192),
-        DisabledFore = Color.FromArgb(130, 130, 130),
+        DisabledFore = Color.FromArgb(140, 140, 146),
 
         Keyword = Color.FromArgb(0, 0, 255),
         String = Color.FromArgb(163, 21, 21),
@@ -89,32 +89,32 @@ public sealed class AppTheme
         Key = "dark",
         IsDark = true,
 
-        Window = Color.FromArgb(30, 30, 30),
-        MenuBack = Color.FromArgb(37, 37, 38),
-        MenuFore = Color.FromArgb(212, 212, 212),
-        MenuHover = Color.FromArgb(42, 45, 46),
+        Window = Color.FromArgb(31, 31, 33),
+        MenuBack = Color.FromArgb(40, 40, 43),
+        MenuFore = Color.FromArgb(228, 228, 231),
+        MenuHover = Color.FromArgb(56, 56, 61),
 
-        ToolBack = Color.FromArgb(45, 45, 48),
-        ToolFore = Color.FromArgb(212, 212, 212),
+        ToolBack = Color.FromArgb(37, 37, 40),
+        ToolFore = Color.FromArgb(222, 222, 226),
 
-        EditorBack = Color.FromArgb(12, 12, 12),
-        EditorFore = Color.FromArgb(204, 204, 204),
+        EditorBack = Color.FromArgb(24, 24, 26),
+        EditorFore = Color.FromArgb(214, 214, 218),
         EditorSelection = Color.FromArgb(38, 79, 120),
 
-        TabStripBack = Color.FromArgb(37, 37, 38),
-        TabActiveBack = Color.FromArgb(12, 12, 12),
-        TabInactiveBack = Color.FromArgb(45, 45, 48),
-        TabHoverBack = Color.FromArgb(58, 58, 62),
-        TabActiveFore = Color.White,
-        TabInactiveFore = Color.FromArgb(157, 160, 165),
+        TabStripBack = Color.FromArgb(31, 31, 33),
+        TabActiveBack = Color.FromArgb(24, 24, 26),
+        TabInactiveBack = Color.FromArgb(46, 46, 50),
+        TabHoverBack = Color.FromArgb(50, 50, 55),
+        TabActiveFore = Color.FromArgb(242, 242, 244),
+        TabInactiveFore = Color.FromArgb(150, 150, 157),
         CloseHoverBack = Color.FromArgb(196, 43, 28),
 
-        StatusBack = Color.FromArgb(0, 122, 204),
-        StatusFore = Color.White,
+        StatusBack = Color.FromArgb(31, 31, 33),
+        StatusFore = Color.FromArgb(140, 140, 147),
 
-        Border = Color.FromArgb(63, 63, 70),
-        Accent = Color.FromArgb(55, 148, 255),
-        DisabledFore = Color.FromArgb(111, 111, 111),
+        Border = Color.FromArgb(50, 50, 55),
+        Accent = Color.FromArgb(76, 154, 255),
+        DisabledFore = Color.FromArgb(118, 118, 125),
 
         Keyword = Color.FromArgb(86, 156, 214),
         String = Color.FromArgb(206, 145, 120),
@@ -143,17 +143,17 @@ public sealed class AppTheme
 
         TabStripBack = Color.FromArgb(10, 10, 10),
         TabActiveBack = Color.FromArgb(0, 0, 0),
-        TabInactiveBack = Color.FromArgb(22, 22, 22),
+        TabInactiveBack = Color.FromArgb(28, 28, 28),
         TabHoverBack = Color.FromArgb(40, 40, 40),
         TabActiveFore = Color.White,
         TabInactiveFore = Color.FromArgb(150, 150, 150),
         CloseHoverBack = Color.FromArgb(196, 43, 28),
 
-        StatusBack = Color.FromArgb(0, 122, 204),
-        StatusFore = Color.White,
+        StatusBack = Color.FromArgb(10, 10, 10),
+        StatusFore = Color.FromArgb(130, 130, 130),
 
-        Border = Color.FromArgb(52, 52, 52),
-        Accent = Color.FromArgb(55, 148, 255),
+        Border = Color.FromArgb(40, 40, 40),
+        Accent = Color.FromArgb(76, 154, 255),
         DisabledFore = Color.FromArgb(105, 105, 105),
 
         Keyword = Color.FromArgb(86, 156, 214),
@@ -163,48 +163,8 @@ public sealed class AppTheme
         TypeName = Color.FromArgb(78, 201, 176),
     };
 
-    /// <summary>Solarized Dark palette.</summary>
-    public static AppTheme Solarized { get; } = new()
-    {
-        Key = "solarized",
-        IsDark = true,
-
-        Window = Color.FromArgb(0, 33, 43),
-        MenuBack = Color.FromArgb(7, 54, 66),
-        MenuFore = Color.FromArgb(147, 161, 161),
-        MenuHover = Color.FromArgb(14, 68, 82),
-
-        ToolBack = Color.FromArgb(7, 54, 66),
-        ToolFore = Color.FromArgb(147, 161, 161),
-
-        EditorBack = Color.FromArgb(0, 43, 54),
-        EditorFore = Color.FromArgb(147, 161, 161),
-        EditorSelection = Color.FromArgb(7, 80, 98),
-
-        TabStripBack = Color.FromArgb(0, 36, 46),
-        TabActiveBack = Color.FromArgb(0, 43, 54),
-        TabInactiveBack = Color.FromArgb(7, 54, 66),
-        TabHoverBack = Color.FromArgb(14, 68, 82),
-        TabActiveFore = Color.FromArgb(238, 232, 213),
-        TabInactiveFore = Color.FromArgb(101, 123, 131),
-        CloseHoverBack = Color.FromArgb(220, 50, 47),
-
-        StatusBack = Color.FromArgb(38, 139, 210),
-        StatusFore = Color.White,
-
-        Border = Color.FromArgb(14, 68, 82),
-        Accent = Color.FromArgb(38, 139, 210),
-        DisabledFore = Color.FromArgb(88, 110, 117),
-
-        Keyword = Color.FromArgb(133, 153, 0),
-        String = Color.FromArgb(42, 161, 152),
-        Comment = Color.FromArgb(88, 110, 117),
-        Number = Color.FromArgb(211, 54, 130),
-        TypeName = Color.FromArgb(181, 137, 0),
-    };
-
     /// <summary>All themes, in the order the settings page lists them.</summary>
-    public static AppTheme[] All => new[] { Light, Dark, Black, Solarized };
+    public static AppTheme[] All => new[] { Light, Dark, Black };
 
     public static AppTheme FromKey(string? key)
     {
@@ -216,7 +176,8 @@ public sealed class AppTheme
             }
         }
 
-        return Light;
+        // Solarized was removed in 1.2: it was a dark theme, so keep those users on dark.
+        return string.Equals(key, "solarized", System.StringComparison.OrdinalIgnoreCase) ? Dark : Light;
     }
 
 

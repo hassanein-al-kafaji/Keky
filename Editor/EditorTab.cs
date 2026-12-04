@@ -114,6 +114,12 @@ public sealed class EditorTab : IDisposable
 
     public bool IsHighlighting => _isHighlighting;
 
+    /// <summary>Shared by every tab (one setting for the whole app).</summary>
+    public static bool BoldText { get; set; }
+
+    /// <summary>Center every paragraph instead of aligning by direction.</summary>
+    public static bool CenterText { get; set; }
+
     public event EventHandler? ContentChanged;
     public event EventHandler? CaretMoved;
     public event EventHandler? StateChanged;
@@ -222,6 +228,13 @@ public sealed class EditorTab : IDisposable
         }
 
         _directionMode = mode;
+        UpdateDirection(force: true);
+    }
+
+    /// <summary>Re-applies <see cref="BoldText"/> and <see cref="CenterText"/> after they change.</summary>
+    public void RefreshStyle()
+    {
+        ApplyFont();
         UpdateDirection(force: true);
     }
 
@@ -337,11 +350,11 @@ public sealed class EditorTab : IDisposable
     {
         try
         {
-            return new Font(family, size, FontStyle.Regular, GraphicsUnit.Point);
+            return new Font(family, size, BoldText ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Point);
         }
         catch
         {
-            return new Font(DefaultFontFamily, size, FontStyle.Regular, GraphicsUnit.Point);
+            return new Font(DefaultFontFamily, size, BoldText ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Point);
         }
     }
 
@@ -439,10 +452,17 @@ public sealed class EditorTab : IDisposable
             // Paragraph alignment gives the right-to-left look without rebuilding
             // the handle, so typing never loses focus. Only touch it when it
             // actually changes; redundant sets make the caret flicker.
-            var alignment = rtl ? HorizontalAlignment.Right : HorizontalAlignment.Left;
-            if (Editor.SelectionAlignment != alignment)
+            // Applied to every paragraph (not only the caret's), keeping the viewport where it was.
+            var alignment = CenterText ? HorizontalAlignment.Center : rtl ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+            var firstVisibleLine = NativeMethods.GetFirstVisibleLine(Editor.Handle);
+            Editor.SelectAll();
+            NativeMethods.SetParagraphRightToLeft(Editor.Handle, rtl);
+            Editor.SelectionAlignment = alignment;
+            Editor.Select(caret, selectionLength);
+            var currentLine = NativeMethods.GetFirstVisibleLine(Editor.Handle);
+            if (currentLine != firstVisibleLine)
             {
-                Editor.SelectionAlignment = alignment;
+                NativeMethods.ScrollLines(Editor.Handle, firstVisibleLine - currentLine);
             }
 
             if (hadFocus && !Editor.Focused)

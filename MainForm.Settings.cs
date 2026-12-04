@@ -39,9 +39,11 @@ public sealed partial class MainForm
         Loc.Changed += (_, _) => OnLanguageChanged();
     }
 
-    private void ShowSettings()
+    private void ShowSettings() => WithRootFrozen(ShowSettingsNow);
+
+    private void ShowSettingsNow()
     {
-        if (_device.Visible)
+        if (_deviceView.Visible)
         {
             SetDevicePanel(false);
         }
@@ -55,7 +57,9 @@ public sealed partial class MainForm
         RefreshTitleTabs();
     }
 
-    private void HideSettingsView(bool showTabs)
+    private void HideSettingsView(bool showTabs) => WithRootFrozen(() => HideSettingsViewNow(showTabs));
+
+    private void HideSettingsViewNow(bool showTabs)
     {
         if (!_settingsActive)
         {
@@ -99,9 +103,12 @@ public sealed partial class MainForm
             LineNumbers = _showLineNumbers,
             SyntaxName = document is null ? string.Empty : Languages.Get(document.LanguageKey).DisplayName,
             HasDocument = document is not null,
-            DeviceOpen = _device.Visible,
+            DeviceOpen = _deviceView.Visible,
             PowerShell = _terminalPowerShell,
             AutoSave = _autoSaveFiles,
+            BoldText = EditorTab.BoldText,
+            CenterText = EditorTab.CenterText,
+            PhonesVisible = _phonesVisible,
             ScrcpyPath = _scrcpyPath,
         };
     }
@@ -116,16 +123,35 @@ public sealed partial class MainForm
 
     private void OnLanguageChanged()
     {
-        _findLabel.Text = Loc.T("Find:");
-        _findNextButton.Text = Loc.T("Next");
-        _findCloseButton.Text = Loc.T("Close");
-        ApplyFindLanguage();
-        _device.ApplyLanguage();
-        UpdateWindowTitle();
-        _titleBar.Invalidate();
-        RefreshTitleTabs();
-        RefreshSettingsPage();
-        SaveSessionState();
+        // Repaint the window once at the end, not part by part as each area takes the new texts.
+        var freeze = _root.IsHandleCreated && _root.Visible;
+        if (freeze)
+        {
+            NativeMethods.SetRedraw(_root.Handle, false);
+        }
+
+        try
+        {
+            _findLabel.Text = Loc.T("Find:");
+            _findNextButton.Text = Loc.T("Next");
+            _findCloseButton.Text = Loc.T("Close");
+            ApplyFindLanguage();
+            _device.ApplyLanguage();
+            UpdateWindowTitle();
+            _titleBar.Invalidate();
+            RefreshTitleTabs();
+            RefreshSettingsPage();
+            UpdateStats();
+            SaveSessionState();
+        }
+        finally
+        {
+            if (freeze)
+            {
+                NativeMethods.SetRedraw(_root.Handle, true);
+                NativeMethods.RedrawNow(_root.Handle);
+            }
+        }
     }
 
     private void SettingsCommand(string name, int value, Control source)
@@ -190,6 +216,18 @@ public sealed partial class MainForm
                 _powerShellMenuItem.Checked = _terminalPowerShell;
                 _terminalDock.UsePowerShell = _terminalPowerShell;
                 SaveSessionState();
+                break;
+
+            case "bold":
+                SetBoldText(value == 1);
+                break;
+
+            case "center":
+                SetCenterText(value == 1);
+                break;
+
+            case "phones":
+                SetPhonesVisible(value == 1);
                 break;
 
             case "autosave":

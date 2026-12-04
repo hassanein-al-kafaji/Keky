@@ -32,6 +32,7 @@ public sealed partial class MainForm : Form
     private readonly TitleTabBar _titleBar = new();
     private readonly ThemedTabControl _tabs = new();
     private readonly Panel _work = new();
+    private readonly Toast _toast = new();
     private readonly DevicePanel _device = new();
     private readonly TerminalDock _terminalDock = new();
     private readonly Panel _deviceView = new();
@@ -40,8 +41,8 @@ public sealed partial class MainForm : Form
     private readonly FlowLayoutPanel _findFlow = new();
 
     private readonly TextBox _findBox = new();
-    private readonly Button _findNextButton = new();
-    private readonly Button _findCloseButton = new();
+    private readonly RoundButton _findNextButton = new(AppTheme.Dark);
+    private readonly RoundButton _findCloseButton = new(AppTheme.Dark) { Ghost = true };
     private readonly Label _findLabel = new();
 
     private readonly ToolStripMenuItem _languageMenu = new("&Language");
@@ -65,6 +66,13 @@ public sealed partial class MainForm : Form
     private DateTime _autoSaveBlockedUntil = DateTime.MinValue;
     private string? _scrcpyPath;
     private bool _devicePanelOpen;
+    private bool _phonesVisible = true;
+    private readonly Label _statusBar = new();
+    private readonly System.Windows.Forms.Timer _statsTimer = new() { Interval = 250 };
+    private readonly Label _updateChip = new();
+    private readonly System.Windows.Forms.Timer _updateTimer = new() { Interval = 6 * 3600 * 1000 };
+    private (string Version, string Url)? _update;
+    private bool _updating;
     private int _devicePanelWidth = 420;
     private int _deviceTerminalHeight;
 
@@ -108,7 +116,9 @@ public sealed partial class MainForm : Form
         FormClosing += MainForm_FormClosing;
         Shown += MainForm_Shown;
         Resize += MainForm_Resize;
-        DpiChanged += (_, _) => UpdateChromeMetrics();
+        // DpiChanged fires before WinForms scales the layout itself; sizing then would get scaled
+        // a second time (title row shrank to 52px and clipped the tabs after moving to another monitor).
+        DpiChanged += (_, _) => BeginInvoke(UpdateChromeMetrics);
     }
 
     private EditorTab? ActiveDocument => _tabs.SelectedTab?.Tag as EditorTab;
@@ -171,6 +181,12 @@ public sealed partial class MainForm : Form
         {
             HideFind();
             return true;
+        }
+
+        // Ctrl+C / Ctrl+Insert copy natively in the editor; only the "Copied!" message is added here.
+        if ((modifiers == Keys.Control && key is Keys.C or Keys.Insert) && ActiveEditor is { Focused: true, SelectionLength: > 0 })
+        {
+            ShowCopied();
         }
 
         if (modifiers == Keys.Control)
@@ -245,6 +261,10 @@ public sealed partial class MainForm : Form
                     SaveActive(saveAs: true);
                     return true;
 
+                case Keys.T:
+                    ReopenClosedDocument();
+                    return true;
+
                 case Keys.Oemplus:
                 case Keys.Add:
                     ChangeFontSize(1f);
@@ -262,6 +282,10 @@ public sealed partial class MainForm : Form
 
                 case Keys.Right:
                     SetDirectionMode(TextDirectionMode.RightToLeft);
+                    return true;
+
+                case Keys.Oemtilde:
+                    SetPhonesVisible(!_phonesVisible);
                     return true;
             }
         }
@@ -379,6 +403,7 @@ public sealed partial class MainForm : Form
         _root.RowStyles.Add(new RowStyle(SizeType.Absolute, TitleBarHeight)); // title bar + document tabs
         _root.RowStyles.Add(new RowStyle(SizeType.Absolute, 0f));             // find bar
         _root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));            // editor pages
+        _root.RowStyles.Add(new RowStyle(SizeType.Absolute, (int)Math.Round(22 * DeviceDpi / 96.0))); // stats bar
 
         _titleBar.Dock = DockStyle.Fill;
         _titleBar.Margin = Padding.Empty;
@@ -434,8 +459,31 @@ public sealed partial class MainForm : Form
 
         _work.Controls.Add(_tabs);
         _work.Controls.Add(_deviceView);
+        _work.Controls.Add(_toast);
         InitSettings();
         _root.Controls.Add(_work, 0, 2);
+        _statusBar.Dock = DockStyle.Fill;
+        _statusBar.Margin = Padding.Empty;
+        _statusBar.Padding = new Padding(10, 1, 10, 0);
+        _statusBar.Paint += (_, e) =>
+        {
+            // Hairline that separates the quiet status bar from the editor.
+            using var line = new Pen(_theme.Border);
+            e.Graphics.DrawLine(line, 0, 0, _statusBar.Width, 0);
+        };
+        _statusBar.TextAlign = ContentAlignment.MiddleLeft;
+        _statusBar.Font = UiFonts.Get("Segoe UI", 8.5f);
+        _statsTimer.Tick += (_, _) => UpdateStats();
+        _updateChip.Dock = DockStyle.Right;
+        _updateChip.AutoSize = true;
+        _updateChip.Padding = new Padding(10, 3, 10, 0);
+        _updateChip.Cursor = Cursors.Hand;
+        _updateChip.Visible = false;
+        _updateChip.Click += (_, _) => InstallUpdate();
+        _statusBar.Controls.Add(_updateChip);
+        // The app often stays open for days, so ask again every 6 hours.
+        _updateTimer.Tick += (_, _) => CheckForUpdate();
+        _root.Controls.Add(_statusBar, 0, 3);
 
         Controls.Add(_root);
 
@@ -444,10 +492,52 @@ public sealed partial class MainForm : Form
 
     private void ToggleDevicePanel()
     {
-        SetDevicePanel(!_device.Visible);
+        SetDevicePanel(!_deviceView.Visible);
     }
 
-    private void SetDevicePanel(bool open)
+    /// <summary>Shows or hides the phone column; remembered, and never changed by opening the tab.</summary>
+    private void SetPhonesVisible(bool visible)
+    {
+        _phonesVisible = visible;
+        if (_deviceView.Visible)
+        {
+            if (visible)
+            {
+                _device.Open();
+            }
+            else
+            {
+                _device.Close();
+            }
+        }
+
+        SaveSessionState();
+        RefreshSettingsPage();
+    }
+
+    private int _rootFrozen;
+
+    /// <summary>
+    /// Runs a change that swaps what fills the window (device page, settings, editor) with
+    /// painting held, then paints once: otherwise each step showed for a frame (stretched
+    /// terminal, empty area, then the editor) and the whole window seemed to blink.
+    /// </summary>
+    private void WithRootFrozen(Action change)
+    {
+        var freeze = _rootFrozen == 0 && _root.IsHandleCreated && _root.Visible;
+        _rootFrozen++;
+        if (freeze) { NativeMethods.SetRedraw(_root.Handle, false); }
+        try { change(); }
+        finally
+        {
+            _rootFrozen--;
+            if (freeze) { NativeMethods.SetRedraw(_root.Handle, true); NativeMethods.RedrawNow(_root.Handle); }
+        }
+    }
+
+    private void SetDevicePanel(bool open) => WithRootFrozen(() => ApplyDevicePanel(open));
+
+    private void ApplyDevicePanel(bool open)
     {
         if (open)
         {
@@ -457,7 +547,15 @@ public sealed partial class MainForm : Form
             _deviceView.Visible = true;
             _tabs.Visible = false;
             _terminalDock.Open();
-            _device.Open();
+            if (_phonesVisible)
+            {
+                _device.Open();
+            }
+            else
+            {
+                _device.Close();
+            }
+
             _terminalDock.FocusInput();
         }
         else
@@ -488,6 +586,7 @@ public sealed partial class MainForm : Form
         fileMenu.DropDownItems.Add(MenuItem("Save &As...", "Ctrl+Shift+S", (_, _) => SaveActive(saveAs: true)));
         fileMenu.DropDownItems.Add(new ToolStripSeparator());
         fileMenu.DropDownItems.Add(MenuItem("&Close tab", "Ctrl+W", (_, _) => CloseActiveDocument()));
+        fileMenu.DropDownItems.Add(MenuItem("&Reopen closed tab", "Ctrl+Shift+T", (_, _) => ReopenClosedDocument()));
         fileMenu.DropDownItems.Add(new ToolStripSeparator());
         fileMenu.DropDownItems.Add(MenuItem("E&xit", "Alt+F4", (_, _) => Close()));
 
@@ -496,7 +595,7 @@ public sealed partial class MainForm : Form
         editMenu.DropDownItems.Add(MenuItem("&Redo", "Ctrl+Y", (_, _) => ActiveEditor?.Redo()));
         editMenu.DropDownItems.Add(new ToolStripSeparator());
         editMenu.DropDownItems.Add(MenuItem("Cu&t", "Ctrl+X", (_, _) => ActiveEditor?.Cut()));
-        editMenu.DropDownItems.Add(MenuItem("&Copy", "Ctrl+C", (_, _) => ActiveEditor?.Copy()));
+        editMenu.DropDownItems.Add(MenuItem("&Copy", "Ctrl+C", (_, _) => CopySelection()));
         editMenu.DropDownItems.Add(MenuItem("&Paste", "Ctrl+V", (_, _) => ActiveEditor?.Paste()));
         editMenu.DropDownItems.Add(MenuItem("Select &all", "Ctrl+A", (_, _) => ActiveEditor?.SelectAll()));
         editMenu.DropDownItems.Add(new ToolStripSeparator());
@@ -589,23 +688,13 @@ public sealed partial class MainForm : Form
         return item;
     }
 
-    private static void ConfigureFlatButton(Button button, string text, int width)
-    {
-        button.Text = text;
-        button.Width = width;
-        button.Height = 27;
-        button.Margin = new Padding(0, 0, 6, 0);
-        button.FlatStyle = FlatStyle.Flat;
-        button.UseVisualStyleBackColor = false;
-        button.FlatAppearance.BorderSize = 1;
-    }
-
     private void UpdateChromeMetrics()
     {
         var scale = DeviceDpi / 96.0;
 
         _root.RowStyles[0].Height = (float)Math.Round(TitleBarHeight * scale);
         _titleBar.MinimumSize = new Size(0, (int)Math.Round(TitleBarHeight * scale));
+        _root.RowStyles[3].Height = (float)Math.Round(24 * scale);
         MinimumSize = new Size(
             (int)Math.Round(760 * scale),
             (int)Math.Round(500 * scale));
@@ -652,7 +741,11 @@ public sealed partial class MainForm : Form
         Invalidate();
     }
 
-    private void TitleBar_TabSelected(object? sender, int index)
+    // One repaint for the whole switch: hiding the device page and then showing the clicked tab
+    // were two visible steps.
+    private void TitleBar_TabSelected(object? sender, int index) => WithRootFrozen(() => SelectTitleTab(index));
+
+    private void SelectTitleTab(int index)
     {
         if (_settingsOpen && index == _documents.Count)
         {
@@ -662,7 +755,7 @@ public sealed partial class MainForm : Form
 
         HideSettingsView(true);
 
-        if (_device.Visible)
+        if (_deviceView.Visible)
         {
             SetDevicePanel(false);
         }
@@ -765,6 +858,9 @@ public sealed partial class MainForm : Form
             _terminalPowerShell = settings.TerminalPowerShell;
             Loc.Language = settings.Language ?? Loc.SystemDefault();
             _autoSaveFiles = settings.AutoSaveFiles;
+            EditorTab.BoldText = settings.BoldText;
+            EditorTab.CenterText = settings.CenterText;
+            _phonesVisible = settings.PhonesVisible;
             _savedSettings = settings;
         }
 
@@ -969,6 +1065,7 @@ public sealed partial class MainForm : Form
         _pendingAutosave.Add(document.Id);
         _autosaveTimer.Stop();
         _autosaveTimer.Start();
+        RestartStats();
 
         UpdateWindowTitle();
     }
@@ -988,7 +1085,7 @@ public sealed partial class MainForm : Form
         }
         HideSettingsView(true);
 
-        if (_device.Visible)
+        if (_deviceView.Visible)
         {
             SetDevicePanel(false);
         }
@@ -996,6 +1093,7 @@ public sealed partial class MainForm : Form
         FlushPendingAutosave();
         UpdateTabUi();
         UpdateWindowTitle();
+        RestartStats();
         SaveSessionState();
 
         var document = ActiveDocument;
@@ -1068,13 +1166,16 @@ public sealed partial class MainForm : Form
             EditorFont = state.EditorFont,
             EditorFontSize = state.EditorFontSize,
             ShowLineNumbers = state.ShowLineNumbers,
-            DevicePanelOpen = _device.Visible,
+            DevicePanelOpen = _deviceView.Visible,
             DevicePanelWidth = _device.Width,
             DeviceTerminalHeight = _terminalDock.Height,
             ScrcpyPath = _scrcpyPath,
             TerminalPowerShell = _terminalPowerShell,
             Language = Loc.Language,
             AutoSaveFiles = _autoSaveFiles,
+            BoldText = EditorTab.BoldText,
+            CenterText = EditorTab.CenterText,
+            PhonesVisible = _phonesVisible,
         };
 
         if (_savedSettings is null ||
@@ -1085,6 +1186,9 @@ public sealed partial class MainForm : Form
             _savedSettings.TerminalPowerShell != settings.TerminalPowerShell ||
             _savedSettings.Language != settings.Language ||
             _savedSettings.AutoSaveFiles != settings.AutoSaveFiles ||
+            _savedSettings.BoldText != settings.BoldText ||
+            _savedSettings.CenterText != settings.CenterText ||
+            _savedSettings.PhonesVisible != settings.PhonesVisible ||
             _savedSettings.ShowLineNumbers != settings.ShowLineNumbers ||
             _savedSettings.Theme != settings.Theme ||
             _savedSettings.DirectionMode != settings.DirectionMode ||
@@ -1196,6 +1300,14 @@ public sealed partial class MainForm : Form
             return;
         }
 
+        // The only tab is already a blank new tab: closing it would just recreate it,
+        // and repeated clicks made the window flash.
+        if (_documents.Count == 1 && document.FilePath is null && document.Editor.TextLength == 0)
+        {
+            document.Editor.Focus();
+            return;
+        }
+
         // Skip save prompt for empty, untitled documents that were never modified.
         // This prevents the save dialog from appearing when closing a blank new tab.
         var shouldPromptForSave = document.IsDirty &&
@@ -1211,7 +1323,7 @@ public sealed partial class MainForm : Form
                     Loc.T("Your changes will be lost if you don't save them."),
                 AppName,
                 MessageBoxButtons.YesNoCancel,
-                MessageBoxIcon.Question,
+                MessageBoxIcon.Warning,
                 new[] { Loc.T("Save"), Loc.T("Don't save"), Loc.T("Cancel") },
                 noIsDestructive: true);
 
@@ -1226,6 +1338,7 @@ public sealed partial class MainForm : Form
             }
         }
 
+        RememberClosed(document);
         _pendingAutosave.Remove(document.Id);
         _store.DeleteRecovery(document.Id);
 
@@ -1256,6 +1369,72 @@ public sealed partial class MainForm : Form
             UpdateWindowTitle();
             SaveSessionState();
             ActiveDocument?.Editor.Focus();
+        }
+    }
+
+    private readonly record struct ClosedTab(string? FilePath, string Title, string Text, string LanguageKey, int Caret);
+
+    private readonly List<ClosedTab> _closedTabs = new();
+
+    /// <summary>Remembers a tab being closed so Ctrl+Shift+T can bring it back. A blank new tab is not worth it.</summary>
+    private void RememberClosed(EditorTab document)
+    {
+        if (document.FilePath is null && document.Editor.TextLength == 0)
+        {
+            return;
+        }
+
+        _closedTabs.Add(new ClosedTab(
+            document.FilePath,
+            document.Title,
+            document.FilePath is null ? document.Editor.Text : string.Empty,
+            document.LanguageKey,
+            document.Editor.SelectionStart));
+        if (_closedTabs.Count > 20)
+        {
+            _closedTabs.RemoveAt(0);
+        }
+    }
+
+    /// <summary>
+    /// Ctrl+Shift+T: a file reopens from disk, an untitled tab gets its text back. It opens at the end:
+    /// inserting a page mid-strip lost the editor's right-to-left paragraphs and marked it modified.
+    /// </summary>
+    private void ReopenClosedDocument()
+    {
+        while (_closedTabs.Count > 0)
+        {
+            var closed = _closedTabs[^1];
+            _closedTabs.RemoveAt(_closedTabs.Count - 1);
+
+            if (closed.FilePath is not null)
+            {
+                if (!File.Exists(closed.FilePath))
+                {
+                    continue;
+                }
+
+                OpenFile(closed.FilePath);
+                return;
+            }
+
+            var title = _documents.Any(d => d.FilePath is null && d.Title == closed.Title) ? NextUntitledTitle() : closed.Title;
+            var document = new EditorTab(
+                Guid.NewGuid().ToString("N"),
+                title,
+                _theme,
+                closed.LanguageKey,
+                _directionMode,
+                wordWrap: false,
+                fontFamily: _editorFontFamily,
+                fontSize: _editorFontSize);
+            document.LoadContent(closed.Text, dirty: true, caretPosition: closed.Caret);
+            AttachDocument(document, select: true);
+            // Text loaded before the tab is in the window came back left-to-right: apply it once more now.
+            document.SetDirectionMode(_directionMode);
+            document.Editor.Select(Math.Min(closed.Caret, document.Editor.TextLength), 0);
+            document.Editor.Focus();
+            return;
         }
     }
 
@@ -1604,6 +1783,7 @@ public sealed partial class MainForm : Form
             {
                 // Right-click on a selection copies it.
                 Clipboard.SetText(text);
+                ShowCopied();
             }
             else if (Clipboard.ContainsText())
             {
@@ -1615,6 +1795,139 @@ public sealed partial class MainForm : Form
         {
             // The clipboard can be locked by another process; ignore silently.
         }
+    }
+
+    private async void CheckForUpdate()
+    {
+        if (_update is not null)
+        {
+            return;
+        }
+
+        await Task.Delay(5000); // after startup has settled
+        var update = await Updater.CheckAsync();
+        if (update is null || IsDisposed)
+        {
+            return;
+        }
+
+        _update = update;
+        UpdateUpdateChip(failed: false);
+    }
+
+    private async void InstallUpdate()
+    {
+        if (_update is not { } update || _updating)
+        {
+            return;
+        }
+
+        _updating = true;
+        UpdateUpdateChip(failed: false);
+        var started = await Updater.InstallAsync(update.Url);
+        _updating = false;
+        if (started)
+        {
+            Close(); // the installer reopens the new version when it is done
+            return;
+        }
+
+        UpdateUpdateChip(failed: true);
+    }
+
+    private void UpdateUpdateChip(bool failed)
+    {
+        _updateChip.Visible = _update is not null;
+        if (_update is not { } update)
+        {
+            return;
+        }
+
+        _updateChip.Text = _updating ? Loc.T("Downloading the update...")
+            : failed ? Loc.T("Update failed. Click to try again")
+            : Loc.F("Update to {0}", update.Version);
+        _updateChip.BackColor = _theme.Accent;
+        _updateChip.ForeColor = Color.White;
+    }
+
+    private void RestartStats()
+    {
+        _statsTimer.Stop();
+        _statsTimer.Interval = 250;
+        _statsTimer.Start();
+    }
+
+    /// <summary>Shows a short message in the stats bar, then the counts come back.</summary>
+    private void ShowCopied() => _toast.ShowMessage(Loc.T("Copied!"));
+
+    private void CopySelection()
+    {
+        if (ActiveEditor is { SelectionLength: > 0 } editor)
+        {
+            editor.Copy();
+            ShowCopied();
+        }
+    }
+
+    private void UpdateStats()
+    {
+        _statsTimer.Stop();
+        _statusBar.RightToLeft = Loc.IsArabic ? RightToLeft.Yes : RightToLeft.No;
+        var editor = ActiveEditor;
+        if (editor is null)
+        {
+            _statusBar.Text = string.Empty;
+            return;
+        }
+
+        var (lines, words, chars) = CountText(editor.Text);
+        _statusBar.Text = Loc.F("Lines: {0}    Words: {1}    Characters: {2}", lines, words, chars);
+    }
+
+    internal static (int Lines, int Words, int Chars) CountText(string text)
+    {
+        var lines = 1;
+        var words = 0;
+        var inWord = false;
+        foreach (var c in text)
+        {
+            if (c == '\n')
+            {
+                lines++;
+            }
+
+            var space = char.IsWhiteSpace(c);
+            if (!space && !inWord)
+            {
+                words++;
+            }
+
+            inWord = !space;
+        }
+
+        return (lines, words, text.Length);
+    }
+
+    private void SetBoldText(bool bold)
+    {
+        EditorTab.BoldText = bold;
+        foreach (var document in _documents)
+        {
+            document.RefreshStyle();
+        }
+
+        SaveSessionState();
+    }
+
+    private void SetCenterText(bool center)
+    {
+        EditorTab.CenterText = center;
+        foreach (var document in _documents)
+        {
+            document.RefreshStyle();
+        }
+
+        SaveSessionState();
     }
 
     private void ToggleLineNumbers()
@@ -1658,56 +1971,77 @@ public sealed partial class MainForm : Form
 
     private void ApplyTheme(AppTheme theme, bool persist = true)
     {
-        _theme = theme;
-
-        BackColor = theme.Window;
-        _root.BackColor = theme.Window;
-
-        _titleBar.Theme = theme;
-        _titleBar.BackColor = theme.TabStripBack;
-
-        var renderer = new ThemedRenderer(theme);
-        _appMenu.Renderer = renderer;
-        ToolStripManager.Renderer = renderer;
-
-        _appMenu.BackColor = theme.MenuBack;
-        _appMenu.ForeColor = theme.MenuFore;
-        ApplyItemColors(_appMenu.Items, theme.MenuFore);
-
-        _findPanel.BackColor = theme.ToolBack;
-        _findFlow.BackColor = theme.ToolBack;
-        _findLabel.ForeColor = theme.ToolFore;
-        _findBox.BackColor = theme.EditorBack;
-        _findBox.ForeColor = theme.EditorFore;
-        ThemeButton(_findNextButton, theme);
-        ThemeButton(_findCloseButton, theme);
-        ThemeFindExtras(theme);
-
-        _tabs.Theme = theme;
-        _tabs.BackColor = theme.EditorBack;
-        _work.BackColor = theme.EditorBack;
-        _device.Theme = theme;
-        _settingsView.Theme = theme;
-        _terminalDock.Theme = theme;
-
-        foreach (var document in _documents)
+        // Repaint the window once at the end, not part by part as each area takes the new colors.
+        var freeze = _root.IsHandleCreated && _root.Visible;
+        if (freeze)
         {
-            document.ApplyTheme(theme);
+            NativeMethods.SetRedraw(_root.Handle, false);
         }
 
-        _darkThemeMenuItem.Checked = theme.IsDark;
-
-        if (IsHandleCreated)
+        try
         {
-            NativeMethods.TrySetDarkTitleBar(Handle, theme.IsDark);
+            _theme = theme;
+
+            BackColor = theme.Window;
+            _root.BackColor = theme.Window;
+
+            _titleBar.Theme = theme;
+            _titleBar.BackColor = theme.TabStripBack;
+
+            var renderer = new ThemedRenderer(theme);
+            _appMenu.Renderer = renderer;
+            ToolStripManager.Renderer = renderer;
+
+            _appMenu.BackColor = theme.MenuBack;
+            _appMenu.ForeColor = theme.MenuFore;
+            ApplyItemColors(_appMenu.Items, theme.MenuFore);
+
+            _findPanel.BackColor = theme.Border; // shows as the hairline under the bar
+            _findFlow.BackColor = theme.ToolBack;
+            _statusBar.BackColor = theme.StatusBack;
+            _statusBar.ForeColor = theme.StatusFore;
+            UpdateUpdateChip(failed: false);
+            _findLabel.ForeColor = theme.ToolFore;
+            _findFrame.Theme = theme;
+            ThemeButton(_findNextButton, theme);
+            ThemeButton(_findCloseButton, theme);
+            ThemeFindExtras(theme);
+
+            _tabs.Theme = theme;
+            _tabs.BackColor = theme.EditorBack;
+            _work.BackColor = theme.EditorBack;
+            _toast.Theme = theme;
+            _device.Theme = theme;
+            _settingsView.Theme = theme;
+            _terminalDock.Theme = theme;
+
+            foreach (var document in _documents)
+            {
+                document.ApplyTheme(theme);
+            }
+
+            _darkThemeMenuItem.Checked = theme.IsDark;
+
+            if (IsHandleCreated)
+            {
+                NativeMethods.TrySetDarkTitleBar(Handle, theme.IsDark);
+            }
+
+            UpdateTabUi();
+            Invalidate(true);
+
+            if (persist)
+            {
+                SaveSessionState();
+            }
         }
-
-        UpdateTabUi();
-        Invalidate(true);
-
-        if (persist)
+        finally
         {
-            SaveSessionState();
+            if (freeze)
+            {
+                NativeMethods.SetRedraw(_root.Handle, true);
+                NativeMethods.RedrawNow(_root.Handle);
+            }
         }
     }
 
@@ -1724,14 +2058,7 @@ public sealed partial class MainForm : Form
         }
     }
 
-    private static void ThemeButton(Button button, AppTheme theme)
-    {
-        button.BackColor = theme.ToolBack;
-        button.ForeColor = theme.ToolFore;
-        button.FlatAppearance.BorderColor = theme.Border;
-        button.FlatAppearance.MouseOverBackColor = theme.MenuHover;
-        button.FlatAppearance.MouseDownBackColor = theme.MenuHover;
-    }
+    private static void ThemeButton(RoundButton button, AppTheme theme) => button.Theme = theme;
 
     private void UpdateTabUi()
     {
@@ -1804,6 +2131,9 @@ public sealed partial class MainForm : Form
             SetDevicePanel(true);
         }
 
+        UpdateStats();
+        _updateTimer.Start();
+        CheckForUpdate();
         ActiveDocument?.Editor.Focus();
     }
 
@@ -1837,7 +2167,7 @@ public sealed partial class MainForm : Form
         ThemedMessageBox.Show(
             this,
             _theme,
-            $"{AppName} 1.0\n\n" +
+            $"{AppName} {Updater.Show(Updater.Current)}\n\n" +
             "A code editor, a notepad and a phone screen mirror in one app, connected through a single cable.\n" +
             "Get the most out of your time and be more productive.\n\n" +
             "Ctrl+N  New tab\n" +
@@ -1845,6 +2175,7 @@ public sealed partial class MainForm : Form
             "Ctrl+S  Save\n" +
             "Ctrl+Shift+S  Save As\n" +
             "Ctrl+W  Close tab\n" +
+            "Ctrl+Shift+T  Reopen closed tab\n" +
             "Ctrl+F  Find\n" +
             "Ctrl+R  Text direction: auto / LTR / RTL\n" +
             "Ctrl+Shift+Left  Always LTR\n" +

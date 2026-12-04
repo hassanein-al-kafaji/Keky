@@ -1498,7 +1498,7 @@ public sealed class TitleTabBar : Control
         }
     }
 
-    private static GraphicsPath TopRoundedRectangle(Rectangle bounds, int radius)
+    internal static GraphicsPath TopRoundedRectangle(Rectangle bounds, int radius)
     {
         var path = new GraphicsPath();
         var diameter = Math.Max(1, radius * 2);
@@ -1511,7 +1511,7 @@ public sealed class TitleTabBar : Control
         return path;
     }
 
-    private static GraphicsPath RoundedRectangle(Rectangle bounds, int radius)
+    internal static GraphicsPath RoundedRectangle(Rectangle bounds, int radius)
     {
         var path = new GraphicsPath();
         var diameter = Math.Max(1, radius * 2);

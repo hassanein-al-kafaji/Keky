@@ -22,6 +22,9 @@ internal sealed class SettingsSnapshot
     public bool DeviceOpen { get; init; }
     public bool PowerShell { get; init; }
     public bool AutoSave { get; init; }
+    public bool BoldText { get; init; }
+    public bool CenterText { get; init; }
+    public bool PhonesVisible { get; init; }
     public string? ScrcpyPath { get; init; }
 }
 
@@ -111,15 +114,44 @@ internal sealed class SettingsView : Panel
         _colA.SuspendLayout();
         _colB.SuspendLayout();
 
-        _colA.Controls.Clear();
-        _colB.Controls.Clear();
+        // Move the cards only when the column count changed: taking a control out of its parent and
+        // adding it back re-creates every window inside it (seconds for this page in Arabic).
+        var moved = false;
+        foreach (var (_, card, col) in _sections)
+        {
+            moved |= card.Parent != (twoCol && col == 1 ? _colB : _colA);
+        }
+
+        // Hold every layout inside the cards until all windows exist and all widths are set:
+        // otherwise each new window re-lays out its whole table (seconds on first open).
+        foreach (var (_, card, _) in _sections)
+        {
+            HoldLayout(card, true);
+        }
+
+        int nextA = 0, nextB = 0;
         foreach (var (title, card, col) in _sections)
         {
-            var target = twoCol && col == 1 ? _colB : _colA;
-            target.Controls.Add(title);
-            target.Controls.Add(card);
+            if (moved)
+            {
+                // Add straight to the new column (no Controls.Clear: that parks and re-creates them).
+                var inB = twoCol && col == 1;
+                var target = inB ? _colB : _colA;
+                target.Controls.Add(title);
+                target.Controls.Add(card);
+                var index = inB ? nextB : nextA;
+                target.Controls.SetChildIndex(title, index);
+                target.Controls.SetChildIndex(card, index + 1);
+                if (inB) nextB += 2; else nextA += 2;
+            }
+
             card.MinimumSize = new Size(width, 0);
             card.MaximumSize = new Size(width, 0);
+        }
+
+        if (moved)
+        {
+            ShareFonts(_flow, new Dictionary<(string, float, FontStyle, GraphicsUnit), Font>());
         }
 
         _colB.Visible = twoCol;
@@ -129,18 +161,18 @@ internal sealed class SettingsView : Panel
             sizer(width);
         }
 
+        foreach (var (_, card, _) in _sections)
+        {
+            HoldLayout(card, false);
+        }
+
         _colA.ResumeLayout(true);
         _colB.ResumeLayout(true);
         _cols.ResumeLayout(true);
         ResumeLayout(true);
 
-        // Descriptions re-wrap when the card width changes: re-measure every card, then the page,
-        // so no card is cut off and the scroll range matches the real content height.
-        foreach (var table in _tables)
-        {
-            table.PerformLayout();
-        }
-
+        // Descriptions re-wrap when the card width changes: the cards are re-measured below at
+        // their new width, then the page, so the scroll range matches the real content height.
         // Fix every card to its measured height (auto-size alone left the last row cut off).
         foreach (var (_, card, _) in _sections)
         {
@@ -166,14 +198,59 @@ internal sealed class SettingsView : Panel
         }
     }
 
+    /// <summary>
+    /// On a monitor whose scale differs from the main one, WinForms gives every control its own
+    /// scaled copy of its font. Text measuring caches fonts by instance, so ~90 copies made the
+    /// layout take seconds: put back one shared instance per distinct font.
+    /// </summary>
+    private static void ShareFonts(Control control, Dictionary<(string, float, FontStyle, GraphicsUnit), Font> shared)
+    {
+        foreach (Control child in control.Controls)
+        {
+            var font = child.Font;
+            var key = (font.Name, font.Size, font.Style, font.Unit);
+            if (!shared.TryGetValue(key, out var instance))
+            {
+                shared[key] = font;
+            }
+            else if (!ReferenceEquals(instance, font))
+            {
+                child.Font = null; // an equal font is ignored by the setter: clear it first
+                child.Font = instance;
+            }
+
+            ShareFonts(child, shared);
+        }
+    }
+
+    /// <summary>Suspends a control and everything inside it, or resumes them innermost first.</summary>
+    private static void HoldLayout(Control control, bool hold)
+    {
+        if (hold)
+        {
+            control.SuspendLayout();
+        }
+
+        foreach (Control child in control.Controls)
+        {
+            HoldLayout(child, hold);
+        }
+
+        if (!hold)
+        {
+            control.ResumeLayout(false); // the caller lays out once, from the top
+        }
+    }
+
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
         NativeMethods.ApplyScrollBarTheme(Handle, _theme.IsDark);
     }
 
-    // WS_EX_COMPOSITED: children are painted into one buffer and shown together, so a rebuilt
-    // page never appears half-drawn (empty cards first, content later).
+    // WS_EX_COMPOSITED: the page's ~140 child windows are painted into one buffer and shown
+    // together, so a theme or language change never shows half-painted cards. Never send this
+    // window WM_SETREDRAW (freeze the parent instead): together they left the page blank.
     protected override CreateParams CreateParams
     {
         get
@@ -192,15 +269,18 @@ internal sealed class SettingsView : Panel
         get => _theme;
         set
         {
+            var old = _theme;
             _theme = value;
-            _builtKey = null;
             if (IsHandleCreated)
             {
                 NativeMethods.ApplyScrollBarTheme(Handle, _theme.IsDark);
             }
-            if (Visible)
+
+            // Re-creating the page took seconds: recolor the controls that are already there.
+            if (!ReferenceEquals(old, value))
             {
-                Rebuild();
+                Recolor(this, old, value);
+                Invalidate(true);
             }
         }
     }
@@ -223,7 +303,50 @@ internal sealed class SettingsView : Panel
         }
     }
 
-    private string KeyFor(SettingsSnapshot snapshot) => $"{Loc.Language}|{_theme.Key}|{snapshot.HasDocument}|{DeviceDpi}";
+    private string KeyFor(SettingsSnapshot snapshot) => $"{Loc.Language}|{snapshot.HasDocument}|{DeviceDpi}";
+
+    /// <summary>
+    /// Maps each color of the old theme to the same role in the new one. Within a theme the
+    /// background roles differ from each other, and so do the text roles, so the mapping is exact.
+    /// </summary>
+    private static void Recolor(Control control, AppTheme from, AppTheme to)
+    {
+        Color Back(Color c) =>
+            c == from.EditorBack ? to.EditorBack : c == from.ToolBack ? to.ToolBack : c == from.Border ? to.Border : c;
+        Color Fore(Color c) =>
+            c == from.TabActiveFore ? to.TabActiveFore : c == from.EditorFore ? to.EditorFore : c == from.DisabledFore ? to.DisabledFore : c;
+
+        control.BackColor = Back(control.BackColor);
+        control.ForeColor = Fore(control.ForeColor);
+        switch (control)
+        {
+            case RoundButton button:
+                button.Theme = to;
+                break;
+            case KeyChip chip:
+                chip.Theme = to;
+                break;
+            case Button button:
+                button.FlatAppearance.BorderColor = to.Border;
+                button.FlatAppearance.MouseOverBackColor = to.MenuHover;
+                button.FlatAppearance.MouseDownBackColor = to.TabHoverBack;
+                break;
+            case RoundedPanel panel:
+                panel.Theme = to;
+                break;
+            case Segmented segmented:
+                segmented.Theme = to;
+                break;
+            case RowText rowText:
+                rowText.Theme = to;
+                break;
+        }
+
+        foreach (Control child in control.Controls)
+        {
+            Recolor(child, from, to);
+        }
+    }
 
     private void CenterContent()
     {
@@ -240,16 +363,29 @@ internal sealed class SettingsView : Panel
         _sizers.Clear();
         _arrangedWidth = -1;
         _builtKey = KeyFor(_snapshot);
-        // Freeze painting while the page is re-created, then repaint once (no flicker).
-        var frozen = IsHandleCreated && Visible && NativeMethods.LockWindowUpdate(Handle);
+        // Freeze painting while the page is re-created, then repaint once (no flicker). Freeze the
+        // parent, never this panel: switching RightToLeft re-creates this panel's window (the new one
+        // would paint the half-built page), and WM_SETREDRAW on a composited window left it blank.
+        var frozenControl = Parent;
+        var frozen = frozenControl is { IsHandleCreated: true } && Visible;
+        if (frozen)
+        {
+            NativeMethods.SetRedraw(frozenControl!.Handle, false);
+        }
         SuspendLayout();
         _flow.SuspendLayout();
 
         // Remove the old page first: flipping RightToLeft while it still exists would rebuild the
         // window handle of every old control (that was the multi-second pause on language change).
+        // Dispose in place, layouts held: Controls.Clear would park every window (re-creating it) and
+        // each removal would re-layout its table (together about two seconds).
         var oldControls = new Control[_flow.Controls.Count];
         _flow.Controls.CopyTo(oldControls, 0);
-        _flow.Controls.Clear();
+        foreach (var control in oldControls)
+        {
+            HoldLayout(control, true);
+        }
+
         foreach (var control in oldControls)
         {
             control.Dispose();
@@ -286,15 +422,19 @@ internal sealed class SettingsView : Panel
         Row(general, Loc.T("Interface language"), Loc.T("Language of menus, tooltips and dialogs."),
             Choice(new[] { "English", "العربية" }, x => x.Language == "ar" ? 1 : 0, value => Raise("language", value)));
         Row(general, Loc.T("Theme"), Loc.T("Color theme of the whole app."),
-            Choice(new[] { Loc.T("Light"), Loc.T("Dark"), Loc.T("Black"), Loc.T("Solarized") }, x => Math.Max(0, Array.FindIndex(AppTheme.All, t => t.Key == x.ThemeKey)), value => Raise("theme", value)), last: true);
+            Choice(new[] { Loc.T("Light"), Loc.T("Dark"), Loc.T("Black") }, x => Math.Max(0, Array.FindIndex(AppTheme.All, t => t.Key == x.ThemeKey)), value => Raise("theme", value)), last: true);
 
         // ---- Editor
         var editor = Card(Loc.T("Editor"));
         var fontDescription = Row(editor, Loc.T("Font"), $"{s.FontName}  ·  {s.FontSize:0.#} pt", ButtonControl(Loc.T("Change..."), "font"));
-        _refreshers.Add(x => fontDescription.Text = $"{x.FontName}  ·  {x.FontSize:0.#} pt");
+        _refreshers.Add(x => fontDescription.Description = $"{x.FontName}  ·  {x.FontSize:0.#} pt");
         Row(editor, Loc.T("Font size"), Loc.T("Also Ctrl++ and Ctrl+- anywhere in the editor."), SizeControl(s.FontSize));
         Row(editor, Loc.T("Text direction"), Loc.T("Automatic follows the text, or force one direction for every tab."),
             Choice(new[] { Loc.T("Auto"), Loc.T("Left to right"), Loc.T("Right to left") }, x => x.Direction, value => Raise("direction", value)));
+        Row(editor, Loc.T("Bold text"), Loc.T("Thicker letters, easier to read."),
+            Choice(new[] { Loc.T("Off"), Loc.T("On") }, x => x.BoldText ? 1 : 0, value => Raise("bold", value)));
+        Row(editor, Loc.T("Center text"), Loc.T("Center every line instead of aligning it to one side."),
+            Choice(new[] { Loc.T("Off"), Loc.T("On") }, x => x.CenterText ? 1 : 0, value => Raise("center", value)));
         Row(editor, Loc.T("Word wrap"), Loc.T("Wrap long lines inside the current tab."),
             Choice(new[] { Loc.T("Off"), Loc.T("On") }, x => x.WordWrap ? 1 : 0, value => Raise("wrap", value)));
         Row(editor, Loc.T("Line numbers"), Loc.T("Show a numbered column next to the text."),
@@ -309,6 +449,8 @@ internal sealed class SettingsView : Panel
         // ---- Device
         _nextCol = 1;
         var device = Card(Loc.T("Device and terminal"));
+        Row(device, Loc.T("Phone screen"), Loc.T("Show the phone next to the terminal. Opening the tab keeps your choice."),
+            Choice(new[] { Loc.T("Hidden"), Loc.T("Shown") }, x => x.PhonesVisible ? 1 : 0, value => Raise("phones", value)));
         Row(device, Loc.T("Terminal shell"), Loc.T("Shell used by the terminal in the Device tab."),
             Choice(new[] { "cmd", "PowerShell" }, x => x.PowerShell ? 1 : 0, value => Raise("shell", value)), last: true);
 
@@ -334,7 +476,7 @@ internal sealed class SettingsView : Panel
         {
             "Ctrl+N|New tab", "Ctrl+O|Open", "Ctrl+S|Save", "Ctrl+Shift+S|Save As", "Ctrl+W|Close tab",
             "Ctrl+F|Find", "Ctrl+H|Find and replace", "Ctrl+,|Settings", "Ctrl+R|Text direction", "Ctrl++ / Ctrl+-|Font size", "Ctrl+0|Default text size",
-            "Ctrl+D|Theme", "Ctrl+`|Device and terminal",
+            "Ctrl+D|Theme", "Ctrl+`|Device and terminal", "Ctrl+Shift+`|Show or hide the phone",
         };
 
         for (var i = 0; i < items.Length; i++)
@@ -372,7 +514,7 @@ internal sealed class SettingsView : Panel
         }
 
         aboutPanel.Controls.Add(AboutLine(Loc.T("Keky Notepad"), "Segoe UI Semibold", 17f, _theme.TabActiveFore, Px(2)));
-        aboutPanel.Controls.Add(AboutLine(Loc.T("Version") + " 1.0", "Segoe UI", 9.5f, _theme.DisabledFore, Px(14)));
+        aboutPanel.Controls.Add(AboutLine(Loc.T("Version") + " " + Updater.Show(Updater.Current), "Segoe UI", 9.5f, _theme.DisabledFore, Px(14)));
         aboutPanel.Controls.Add(AboutLine(Loc.T("A code editor, a notepad and a phone screen mirror in one app, connected through a single cable."), "Segoe UI", 10.5f, _theme.EditorFore, Px(8)));
         aboutPanel.Controls.Add(AboutLine(Loc.T("Get the most out of your time and be more productive."), "Segoe UI Semibold", 10.5f, _theme.EditorFore, 0));
         AddFull(about, aboutPanel, last: true);
@@ -390,8 +532,12 @@ internal sealed class SettingsView : Panel
 
         if (frozen)
         {
-            NativeMethods.LockWindowUpdate(IntPtr.Zero);
-            Invalidate(true);
+            NativeMethods.SetRedraw(frozenControl!.Handle, true);
+            frozenControl.Refresh();
+        }
+        else
+        {
+            Refresh();
         }
     }
 
@@ -447,45 +593,18 @@ internal sealed class SettingsView : Panel
         RightToLeft = RightToLeft,
     };
 
-    private Label Row(TableLayoutPanel table, string title, string description, Control control, bool last = false)
+    private RowText Row(TableLayoutPanel table, string title, string description, Control control, bool last = false)
     {
-        Label descriptionLabel;
-        var text = new FlowLayoutPanel
+        var text = new RowText(title, description, _theme)
         {
-            FlowDirection = FlowDirection.TopDown,
-            WrapContents = false,
-            AutoSize = true,
-            BackColor = _theme.ToolBack,
-            Margin = Padding.Empty,
-            Padding = new Padding(Px(16), Px(12), Px(8), Px(12)),
-            Anchor = AnchorStyles.Left | AnchorStyles.Right,
-        };
-
-        text.Controls.Add(new Label
-        {
-            Text = title,
-            AutoSize = true,
-            ForeColor = _theme.EditorFore,
             BackColor = _theme.ToolBack,
             Font = UiFonts.Get("Segoe UI Semibold", 10.5f),
             Margin = Padding.Empty,
-        });
-
-        {
-            descriptionLabel = new Label
-            {
-                Text = description,
-                AutoSize = true,
-                MaximumSize = new Size(Px(380), 0),
-                ForeColor = _theme.DisabledFore,
-                BackColor = _theme.ToolBack,
-                Font = UiFonts.Get("Segoe UI", 9f),
-                Margin = new Padding(0, Px(2), 0, 0),
-            };
-            var captured = descriptionLabel;
-            _sizers.Add(w => captured.MaximumSize = new Size(Math.Max(Px(200), (int)(w * 0.5)), 0));
-            text.Controls.Add(descriptionLabel);
-        }
+            Padding = new Padding(Px(16), Px(12), Px(8), Px(12)),
+            Anchor = AnchorStyles.Left | AnchorStyles.Right,
+            DescriptionWidth = Px(380),
+        };
+        _sizers.Add(w => text.DescriptionWidth = Math.Max(Px(200), (int)(w * 0.5)));
 
         control.Anchor = AnchorStyles.None;
         control.Margin = new Padding(Px(8), Px(10), Px(16), Px(10));
@@ -499,7 +618,7 @@ internal sealed class SettingsView : Panel
             Divider(table);
         }
 
-        return descriptionLabel;
+        return text;
     }
 
     private void AddFull(TableLayoutPanel table, Control control, bool last)
@@ -528,15 +647,14 @@ internal sealed class SettingsView : Panel
             Anchor = AnchorStyles.Left | AnchorStyles.Right,
         };
 
-        var chip = new Label
+        var chip = new KeyChip(_theme)
         {
             Text = keys,
             AutoSize = true,
             ForeColor = _theme.EditorFore,
-            BackColor = _theme.EditorBack,
-            BorderStyle = BorderStyle.FixedSingle,
-            Font = UiFonts.Get("Consolas", 9.5f),
-            Padding = new Padding(Px(6), Px(2), Px(6), Px(2)),
+            BackColor = _theme.ToolBack,
+            Font = UiFonts.Get("Segoe UI Semibold", 9f),
+            Padding = new Padding(Px(8), Px(3), Px(8), Px(3)),
             Margin = new Padding(Px(8), Px(7), Px(16), Px(7)),
             Anchor = AnchorStyles.None,
             RightToLeft = RightToLeft.No,
@@ -593,25 +711,14 @@ internal sealed class SettingsView : Panel
 
     private Button ButtonControl(string text, string command)
     {
-        var button = new Button
+        var font = UiFonts.Get("Segoe UI", 10f);
+        var button = new RoundButton(_theme)
         {
             Text = text,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(Px(34), Px(32)),
-            FlatStyle = FlatStyle.Flat,
-            UseVisualStyleBackColor = false,
-            BackColor = _theme.EditorBack,
-            ForeColor = _theme.EditorFore,
-            Font = UiFonts.Get("Segoe UI", 10f),
-            Padding = new Padding(Px(10), 0, Px(10), 0),
+            Font = font,
+            Size = new Size(Math.Max(Px(34), TextRenderer.MeasureText(text, font).Width + Px(24)), Px(32)),
             Margin = new Padding(0, 0, Px(6), Px(4)),
-            Cursor = Cursors.Hand,
         };
-
-        button.FlatAppearance.BorderColor = _theme.Border;
-        button.FlatAppearance.MouseOverBackColor = _theme.MenuHover;
-        button.FlatAppearance.MouseDownBackColor = _theme.TabHoverBack;
         button.Click += (_, _) =>
         {
             switch (command)
@@ -636,10 +743,198 @@ internal sealed class SettingsView : Panel
     private int Px(float value) => (int)Math.Round(value * DeviceDpi / 96.0);
 }
 
+/// <summary>
+/// A row's title and its wrapped description, measured and drawn by one control. It replaces a
+/// FlowLayoutPanel with two auto-size labels, which the card's table measured over and over
+/// (most of the seconds a language change took).
+/// </summary>
+internal sealed class RowText : Control
+{
+    private const TextFormatFlags Base = TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+    private string _description;
+    private int _descriptionWidth = 300;
+    private AppTheme _theme;
+    private readonly Dictionary<int, (Size Title, List<string> Lines, Size Description)> _measured = new(); // by wrap width: the table asks for several
+    private Font? _measuredFont;
+
+    public RowText(string title, string description, AppTheme theme)
+    {
+        Text = title;
+        _description = description;
+        _theme = theme;
+        AutoSize = true;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        SetStyle(ControlStyles.Selectable, false);
+    }
+
+    public AppTheme Theme
+    {
+        get => _theme;
+        set
+        {
+            _theme = value;
+            Invalidate();
+        }
+    }
+
+    public string Description
+    {
+        get => _description;
+        set
+        {
+            _description = value;
+            Changed();
+        }
+    }
+
+    /// <summary>The width the description wraps at.</summary>
+    public int DescriptionWidth
+    {
+        get => _descriptionWidth;
+        set
+        {
+            if (value != _descriptionWidth)
+            {
+                _descriptionWidth = value;
+                Changed();
+            }
+        }
+    }
+
+    // The description font follows the title font, which WinForms scales for the monitor.
+    private Font DescriptionFont => UiFonts.Get("Segoe UI", Font.SizeInPoints * 9f / 10.5f);
+
+    private int Gap => (int)Math.Round(2 * DeviceDpi / 96.0);
+
+    private TextFormatFlags Flags(TextFormatFlags flags) =>
+        RightToLeft == RightToLeft.Yes ? flags | TextFormatFlags.Right | TextFormatFlags.RightToLeft : flags;
+
+    private void Changed()
+    {
+        _measured.Clear();
+        Parent?.PerformLayout(this, nameof(Text));
+        Invalidate();
+    }
+
+    protected override void OnTextChanged(EventArgs e)
+    {
+        base.OnTextChanged(e);
+        Changed();
+    }
+
+    protected override void OnFontChanged(EventArgs e)
+    {
+        base.OnFontChanged(e);
+        Changed();
+    }
+
+    protected override void OnRightToLeftChanged(EventArgs e)
+    {
+        base.OnRightToLeftChanged(e);
+        Changed();
+    }
+
+    /// <summary>The description wraps at its set width, or narrower when the row has less room.</summary>
+    private int WrapWidth(int available) =>
+        Math.Max(1, available > 0 && available < int.MaxValue / 2 ? Math.Min(_descriptionWidth, available) : _descriptionWidth);
+
+    private const TextFormatFlags Line = Base | TextFormatFlags.SingleLine;
+
+    /// <summary>
+    /// The title size, and the description split into lines that fit the width. Wrapped by hand:
+    /// DrawText's word break splits Arabic words in the middle.
+    /// </summary>
+    private (Size Title, List<string> Lines, Size Description) Measure(int wrapWidth)
+    {
+        if (!ReferenceEquals(_measuredFont, Font))
+        {
+            _measured.Clear();
+            _measuredFont = Font;
+        }
+
+        if (_measured.TryGetValue(wrapWidth, out var cached))
+        {
+            return cached;
+        }
+
+        var font = DescriptionFont;
+        var lines = new List<string>();
+        var widest = 0;
+        var current = string.Empty;
+        foreach (var word in _description.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var candidate = current.Length == 0 ? word : current + " " + word;
+            var width = TextRenderer.MeasureText(candidate, font, Size.Empty, Flags(Line)).Width;
+            if (current.Length > 0 && width > wrapWidth)
+            {
+                lines.Add(current);
+                current = word;
+            }
+            else
+            {
+                current = candidate;
+                widest = Math.Max(widest, width);
+            }
+        }
+
+        if (current.Length > 0)
+        {
+            lines.Add(current);
+            widest = Math.Max(widest, TextRenderer.MeasureText(current, font, Size.Empty, Flags(Line)).Width);
+        }
+
+        var lineHeight = TextRenderer.MeasureText("Ag", font, Size.Empty, Flags(Line)).Height;
+        var title = TextRenderer.MeasureText(Text, Font, Size.Empty, Flags(Line));
+        var result = (title, lines, new Size(widest, lines.Count * lineHeight));
+        _measured[wrapWidth] = result;
+        return result;
+    }
+
+    public override Size GetPreferredSize(Size proposedSize)
+    {
+        var (title, _, description) = Measure(WrapWidth(proposedSize.Width - Padding.Horizontal));
+        return new Size(
+            Math.Max(title.Width, description.Width) + Padding.Horizontal,
+            title.Height + Gap + description.Height + Padding.Vertical);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        e.Graphics.Clear(BackColor);
+        var rtl = RightToLeft == RightToLeft.Yes;
+        // Padding.Left is the card's edge side, which is on the right in Arabic.
+        var outer = Padding.Left;
+        var inner = Padding.Right;
+        var width = Math.Max(0, Width - outer - inner);
+        var (title, lines, description) = Measure(WrapWidth(width));
+        var left = rtl ? inner : outer;
+        TextRenderer.DrawText(e.Graphics, Text, Font, new Rectangle(left, Padding.Top, width, title.Height), _theme.EditorFore, Flags(Line));
+
+        var font = DescriptionFont;
+        var lineHeight = lines.Count == 0 ? 0 : description.Height / lines.Count;
+        var y = Padding.Top + title.Height + Gap;
+        foreach (var line in lines)
+        {
+            TextRenderer.DrawText(e.Graphics, line, font, new Rectangle(left, y, width, lineHeight), _theme.DisabledFore, Flags(Line));
+            y += lineHeight;
+        }
+    }
+}
+
 /// <summary>Card container: rounded border and fill that follow the theme.</summary>
 internal sealed class RoundedPanel : Panel
 {
-    private readonly AppTheme _theme;
+    private AppTheme _theme;
+
+    public AppTheme Theme
+    {
+        get => _theme;
+        set
+        {
+            _theme = value;
+            Invalidate();
+        }
+    }
 
     public RoundedPanel(AppTheme theme)
     {
@@ -671,7 +966,17 @@ internal sealed class RoundedPanel : Panel
 internal sealed class Segmented : Control
 {
     private readonly string[] _options;
-    private readonly AppTheme _theme;
+    private AppTheme _theme;
+
+    public AppTheme Theme
+    {
+        get => _theme;
+        set
+        {
+            _theme = value;
+            Invalidate();
+        }
+    }
     private int _selected;
     private int _hover = -1;
 
@@ -688,6 +993,18 @@ internal sealed class Segmented : Control
     }
 
     public event Action<int>? SelectionChanged;
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        Size = new Size(MeasureWidth(), Px(30));
+    }
+
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        Size = new Size(MeasureWidth(), Px(30));
+    }
 
     /// <summary>Changes the highlighted option without raising <see cref="SelectionChanged"/>.</summary>
     public void SetSelected(int index)
@@ -818,4 +1135,35 @@ internal sealed class Segmented : Control
     }
 
     private int Px(float value) => (int)Math.Round(value * DeviceDpi / 96.0);
+}
+
+/// <summary>A keyboard shortcut drawn as a small rounded key cap.</summary>
+internal sealed class KeyChip : Label
+{
+    private AppTheme _theme;
+
+    public KeyChip(AppTheme theme)
+    {
+        _theme = theme;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+    }
+
+    public AppTheme Theme
+    {
+        get => _theme;
+        set { _theme = value; Invalidate(); }
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var graphics = e.Graphics;
+        graphics.Clear(Parent?.BackColor ?? _theme.ToolBack);
+        graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        var radius = (int)Math.Round(6 * DeviceDpi / 96.0);
+        using var path = ThemedMessageBox.Rounded(new Rectangle(0, 0, Width - 1, Height - 1), radius);
+        using var fill = new SolidBrush(_theme.TabInactiveBack);
+        graphics.FillPath(fill, path);
+        TextRenderer.DrawText(graphics, Text, Font, ClientRectangle, _theme.TabActiveFore,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+    }
 }

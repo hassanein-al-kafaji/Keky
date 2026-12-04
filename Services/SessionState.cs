@@ -66,4 +66,9 @@ public sealed class UserSettings
     public bool TerminalPowerShell { get; set; }
     public string? Language { get; set; }
     public bool AutoSaveFiles { get; set; }
+    public bool BoldText { get; set; }
+    public bool CenterText { get; set; }
+
+    /// <summary>Phone column in the Device tab; opening the tab never changes it.</summary>
+    public bool PhonesVisible { get; set; } = true;
 }

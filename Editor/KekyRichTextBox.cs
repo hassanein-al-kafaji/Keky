@@ -17,6 +17,8 @@ internal sealed class KekyRichTextBox : RichTextBox
     private const int WM_MOUSEWHEEL = 0x020A;
 
     private const int WM_SETCURSOR = 0x0020;
+    private const int WM_KEYDOWN = 0x0100;
+    private const int WM_KEYUP = 0x0101;
     private const int HTCLIENT = 1;
 
     public KekyRichTextBox()
@@ -42,6 +44,24 @@ internal sealed class KekyRichTextBox : RichTextBox
             return;
         }
 
+        // RichEdit flips the paragraph direction when Ctrl+Shift are released with no other key it
+        // saw. Ctrl+Shift+T / Ctrl+Shift+S are taken by the form, so the editor never sees the letter
+        // and the text jumped to the other side. Ctrl+Shift alone still switches, as in Notepad.
+        if (m.Msg == WM_KEYDOWN && IsModifier(m.WParam) && (ModifierKeys & (Keys.Control | Keys.Shift)) != (Keys.Control | Keys.Shift))
+        {
+            s_shortcutChord = false;
+        }
+
+        if (m.Msg == WM_KEYUP && IsModifier(m.WParam) && s_shortcutChord)
+        {
+            if ((ModifierKeys & (Keys.Control | Keys.Shift)) == 0)
+            {
+                s_shortcutChord = false;
+            }
+
+            return;
+        }
+
         if (m.Msg == WM_CONTEXTMENU)
         {
             return;
@@ -58,6 +78,13 @@ internal sealed class KekyRichTextBox : RichTextBox
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        var key = keyData & Keys.KeyCode;
+        if ((keyData & (Keys.Control | Keys.Shift)) == (Keys.Control | Keys.Shift) &&
+            key is not (Keys.ShiftKey or Keys.ControlKey or Keys.Menu))
+        {
+            s_shortcutChord = true;
+        }
+
         if (keyData == (Keys.Control | Keys.V) || keyData == (Keys.Shift | Keys.Insert))
         {
             PastePlainText();
@@ -66,6 +93,11 @@ internal sealed class KekyRichTextBox : RichTextBox
 
         return base.ProcessCmdKey(ref msg, keyData);
     }
+
+    // Static: Ctrl+Shift+T opens a new editor, and that one receives the key-ups.
+    private static bool s_shortcutChord;
+
+    private static bool IsModifier(IntPtr wParam) => (Keys)(int)wParam is Keys.ShiftKey or Keys.ControlKey;
 
     public void PastePlainText()
     {

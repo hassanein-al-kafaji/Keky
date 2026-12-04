@@ -76,6 +76,16 @@ internal static class NativeMethods
         }
     }
 
+    [DllImport("user32.dll")]
+    private static extern bool RedrawWindow(IntPtr hWnd, IntPtr rect, IntPtr region, uint flags);
+
+    /// <summary>
+    /// Paints a window and all its children now. Control.Refresh paints only the window itself
+    /// and leaves children to the message queue, so for a frame the screen kept stale pixels.
+    /// </summary>
+    public static void RedrawNow(IntPtr hWnd)
+        => RedrawWindow(hWnd, IntPtr.Zero, IntPtr.Zero, 0x0001 | 0x0004 | 0x0080 | 0x0100 | 0x0400); // INVALIDATE|ERASE|ALLCHILDREN|UPDATENOW|FRAME
+
     public static void SetRedraw(IntPtr hWnd, bool enabled)
         => SendMessage(hWnd, WM_SETREDRAW, enabled ? new IntPtr(1) : IntPtr.Zero, IntPtr.Zero);
 
@@ -94,6 +104,46 @@ internal static class NativeMethods
     /// <summary>Positive values scroll down, negative values scroll up.</summary>
     public static void ScrollLines(IntPtr hWnd, int delta)
         => SendMessage(hWnd, EM_LINESCROLL, IntPtr.Zero, new IntPtr(delta));
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ParaFormat2
+    {
+        public int cbSize;
+        public uint dwMask;
+        public short wNumbering;
+        public short wEffects;
+        public int dxStartIndent, dxRightIndent, dxOffset;
+        public short wAlignment, cTabCount;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)]
+        public int[] rgxTabs;
+        public int dySpaceBefore, dySpaceAfter, dyLineSpacing;
+        public short sStyle;
+        public byte bLineSpacingRule, bOutlineLevel;
+        public short wShadingWeight, wShadingStyle, wNumberingStart, wNumberingStyle, wNumberingTab, wBorderSpace, wBorderWidth, wBorders;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, ref ParaFormat2 lParam);
+
+    /// <summary>
+    /// Sets the reading order of the selected paragraphs without touching the control's
+    /// RightToLeft (which rebuilds its window). In a left-to-right paragraph a space typed after
+    /// Arabic text belongs to the left-to-right flow, so the caret jumped to the line's other end.
+    /// </summary>
+    public static void SetParagraphRightToLeft(IntPtr hWnd, bool rtl)
+    {
+        const int EM_SETPARAFORMAT = 0x0400 + 71;
+        const uint PFM_RTLPARA = 0x00010000;
+        const short PFE_RTLPARA = 0x0001;
+        var format = new ParaFormat2
+        {
+            cbSize = Marshal.SizeOf<ParaFormat2>(),
+            dwMask = PFM_RTLPARA,
+            wEffects = rtl ? PFE_RTLPARA : (short)0,
+            rgxTabs = new int[32],
+        };
+        SendMessage(hWnd, EM_SETPARAFORMAT, IntPtr.Zero, ref format);
+    }
 
     /// <summary>
     /// Hands the mouse over to the window manager so the borderless window can be

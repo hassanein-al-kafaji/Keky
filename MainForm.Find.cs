@@ -15,11 +15,13 @@ public sealed partial class MainForm
     private readonly FlowLayoutPanel _replaceFlow = new();
     private readonly Label _replaceLabel = new();
     private readonly TextBox _replaceBox = new();
-    private readonly Button _findPrevButton = new();
-    private readonly Button _replaceButton = new();
-    private readonly Button _replaceAllButton = new();
-    private readonly CheckBox _caseToggle = new();
-    private readonly CheckBox _allTabsToggle = new();
+    private readonly RoundButton _findPrevButton = new(AppTheme.Dark);
+    private readonly RoundButton _replaceButton = new(AppTheme.Dark);
+    private readonly RoundButton _replaceAllButton = new(AppTheme.Dark);
+    private readonly RoundButton _caseToggle = new(AppTheme.Dark) { IsToggle = true };
+    private readonly RoundButton _allTabsToggle = new(AppTheme.Dark) { IsToggle = true };
+    private InputFrame _findFrame = null!;
+    private InputFrame _replaceFrame = null!;
     private readonly Label _findStatus = new();
     private readonly ToolTip _findTips = new() { ShowAlways = true };
     private bool _replaceMode;
@@ -31,6 +33,7 @@ public sealed partial class MainForm
     {
         _findPanel.Dock = DockStyle.Fill;
         _findPanel.Margin = Padding.Empty;
+        _findPanel.Padding = new Padding(0, 0, 0, 1);
         _findPanel.Visible = false;
 
         foreach (var flow in new[] { _findFlow, _replaceFlow })
@@ -44,12 +47,14 @@ public sealed partial class MainForm
 
         _replaceFlow.Visible = false;
 
-        _findLabel.AutoSize = true;
-        _replaceLabel.AutoSize = true;
-
+        // The boxes carry their own placeholder, so the labels stay hidden.
+        _findLabel.Visible = false;
+        _replaceLabel.Visible = false;
+        _findFrame = new InputFrame(_findBox, _theme);
+        _replaceFrame = new InputFrame(_replaceBox, _theme);
         foreach (var box in new[] { _findBox, _replaceBox })
         {
-            box.BorderStyle = BorderStyle.FixedSingle;
+            box.Font = UiFonts.Get("Segoe UI", 10f);
         }
 
         _findBox.KeyDown += FindBox_KeyDown;
@@ -68,20 +73,12 @@ public sealed partial class MainForm
             }
         };
 
-        foreach (var button in new[] { _findNextButton, _findPrevButton, _findCloseButton, _replaceButton, _replaceAllButton })
+        foreach (var button in new[] { _findNextButton, _findPrevButton, _replaceButton, _replaceAllButton, _caseToggle, _allTabsToggle })
         {
-            ConfigureFlatButton(button, string.Empty, 80);
+            button.Font = UiFonts.Get("Segoe UI", 9.5f);
         }
 
-        foreach (var toggle in new[] { _caseToggle, _allTabsToggle })
-        {
-            toggle.Appearance = Appearance.Button;
-            toggle.FlatStyle = FlatStyle.Flat;
-            toggle.UseVisualStyleBackColor = false;
-            toggle.TextAlign = ContentAlignment.MiddleCenter;
-            toggle.FlatAppearance.BorderSize = 1;
-            toggle.AutoSize = false;
-        }
+        _findCloseButton.Font = UiFonts.Get("Segoe MDL2 Assets", 8f);
 
         _findNextButton.Click += (_, _) => FindNext(forward: true);
         _findPrevButton.Click += (_, _) => FindNext(forward: false);
@@ -92,7 +89,7 @@ public sealed partial class MainForm
         _findStatus.AutoSize = true;
 
         _findFlow.Controls.Add(_findLabel);
-        _findFlow.Controls.Add(_findBox);
+        _findFlow.Controls.Add(_findFrame);
         _findFlow.Controls.Add(_findPrevButton);
         _findFlow.Controls.Add(_findNextButton);
         _findFlow.Controls.Add(_caseToggle);
@@ -101,7 +98,7 @@ public sealed partial class MainForm
         _findFlow.Controls.Add(_findStatus);
 
         _replaceFlow.Controls.Add(_replaceLabel);
-        _replaceFlow.Controls.Add(_replaceBox);
+        _replaceFlow.Controls.Add(_replaceFrame);
         _replaceFlow.Controls.Add(_replaceButton);
         _replaceFlow.Controls.Add(_replaceAllButton);
 
@@ -118,7 +115,10 @@ public sealed partial class MainForm
         _replaceLabel.Text = Loc.T("Replace:");
         _findNextButton.Text = Loc.T("Next");
         _findPrevButton.Text = Loc.T("Previous");
-        _findCloseButton.Text = Loc.T("Close");
+        _findCloseButton.Text = "\uE8BB";
+        _findTips.SetToolTip(_findCloseButton, Loc.T("Close") + "  (Esc)");
+        _findBox.PlaceholderText = Loc.T("Find:").TrimEnd(':', ' ');
+        _replaceBox.PlaceholderText = Loc.T("Replace:").TrimEnd(':', ' ');
         _replaceButton.Text = Loc.T("Replace");
         _replaceAllButton.Text = Loc.T("Replace all");
         _caseToggle.Text = "Aa";
@@ -134,69 +134,60 @@ public sealed partial class MainForm
     {
         int S(double value) => (int)Math.Round(value * scale);
 
-        var rowHeight = S(FindBarHeight);
-        _findFlow.Height = rowHeight;
-        _replaceFlow.Height = rowHeight;
-        _findFlow.Padding = new Padding(S(8), S(7), S(8), S(5));
-        _replaceFlow.Padding = new Padding(S(8), S(2), S(8), S(5));
-
-        // The two labels share one width so both text boxes line up.
-        var labelWidth = Math.Max(
-            TextRenderer.MeasureText(_findLabel.Text, _findLabel.Font).Width,
-            TextRenderer.MeasureText(_replaceLabel.Text, _replaceLabel.Font).Width) + S(6);
-        foreach (var label in new[] { _findLabel, _replaceLabel })
+        // Arabic reads from the right: the rows start there and every gap moves to the other side.
+        var rtl = Loc.IsArabic;
+        Padding Side(int left, int top, int right, int bottom) =>
+            rtl ? new Padding(right, top, left, bottom) : new Padding(left, top, right, bottom);
+        foreach (var flow in new[] { _findFlow, _replaceFlow })
         {
-            label.AutoSize = false;
-            label.Width = labelWidth;
-            label.Height = S(26);
-            label.TextAlign = ContentAlignment.MiddleLeft;
-            label.Margin = new Padding(0, S(2), S(8), 0);
+            flow.FlowDirection = rtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
         }
 
         foreach (var box in new[] { _findBox, _replaceBox })
         {
-            box.Width = S(300);
-            box.Margin = new Padding(0, S(3), S(8), 0);
+            box.RightToLeft = rtl ? RightToLeft.Yes : RightToLeft.No;
         }
 
-        foreach (var button in new[] { _findNextButton, _findPrevButton, _replaceButton, _replaceAllButton, _findCloseButton })
+        var rowHeight = S(FindBarHeight);
+        _findFlow.Height = rowHeight;
+        _replaceFlow.Height = rowHeight;
+        _findFlow.Padding = new Padding(S(12), S(8), S(12), S(6));
+        _replaceFlow.Padding = new Padding(S(12), S(2), S(12), S(6));
+
+        foreach (var frame in new[] { _findFrame, _replaceFrame })
         {
-            var width = Math.Max(S(78), TextRenderer.MeasureText(button.Text, button.Font).Width + S(24));
-            button.Size = new Size(width, S(30));
-            button.Margin = new Padding(0, 0, S(6), 0);
+            frame.Size = new Size(S(320), S(32));
+            frame.Margin = Side(0, 0, S(10), 0);
         }
 
-        _caseToggle.Size = new Size(S(40), S(30));
-        _allTabsToggle.Size = new Size(Math.Max(S(86), TextRenderer.MeasureText(_allTabsToggle.Text, _allTabsToggle.Font).Width + S(24)), S(30));
-        foreach (var toggle in new[] { _caseToggle, _allTabsToggle })
+        foreach (var button in new[] { _findNextButton, _findPrevButton, _replaceButton, _replaceAllButton, _allTabsToggle })
         {
-            toggle.Margin = new Padding(0, 0, S(6), 0);
+            var width = Math.Max(S(72), TextRenderer.MeasureText(button.Text, button.Font).Width + S(28));
+            button.Size = new Size(width, S(32));
+            button.Margin = Side(0, 0, S(6), 0);
         }
 
-        _findStatus.Margin = new Padding(S(10), S(7), 0, 0);
+        _caseToggle.Size = new Size(S(40), S(32));
+        _caseToggle.Margin = Side(S(6), 0, S(6), 0);
+        _findCloseButton.Size = new Size(S(32), S(32));
+        _findCloseButton.Margin = Side(S(4), 0, 0, 0);
+
+        _findStatus.Margin = Side(S(10), S(8), 0, 0);
     }
 
     private void ThemeFindExtras(AppTheme theme)
     {
         _replaceFlow.BackColor = theme.ToolBack;
         _replaceLabel.ForeColor = theme.ToolFore;
-        _replaceBox.BackColor = theme.EditorBack;
-        _replaceBox.ForeColor = theme.EditorFore;
+        _replaceFrame.Theme = theme;
         _findStatus.ForeColor = theme.DisabledFore;
         _findStatus.BackColor = theme.ToolBack;
         ThemeButton(_findPrevButton, theme);
         ThemeButton(_replaceButton, theme);
         ThemeButton(_replaceAllButton, theme);
 
-        foreach (var toggle in new[] { _caseToggle, _allTabsToggle })
-        {
-            toggle.BackColor = theme.EditorBack;
-            toggle.ForeColor = theme.ToolFore;
-            toggle.FlatAppearance.BorderColor = theme.Border;
-            toggle.FlatAppearance.CheckedBackColor = theme.Accent;
-            toggle.FlatAppearance.MouseOverBackColor = theme.MenuHover;
-            toggle.FlatAppearance.MouseDownBackColor = theme.TabHoverBack;
-        }
+        ThemeButton(_caseToggle, theme);
+        ThemeButton(_allTabsToggle, theme);
     }
 
     private float FindPanelHeight()

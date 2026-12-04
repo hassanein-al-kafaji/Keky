@@ -48,13 +48,11 @@ internal sealed class ThemedFontDialog : Form
         ClientSize = new Size(Px(520), Px(440));
 
         var familyLabel = MakeLabel(Loc.T("Font"), Px(20), Px(16));
-        _familyBox = new TextBox
+        _familyBox = new TextBox();
+        var familyFrame = new InputFrame(_familyBox, theme)
         {
-            Location = new Point(Px(20), Px(40)),
-            Width = Px(290),
-            BackColor = theme.ToolBack,
-            ForeColor = theme.EditorFore,
-            BorderStyle = BorderStyle.FixedSingle,
+            Location = new Point(Px(20), Px(38)),
+            Size = new Size(Px(290), Px(28)),
         };
         _familyList = new ListBox
         {
@@ -62,7 +60,7 @@ internal sealed class ThemedFontDialog : Form
             Size = new Size(Px(290), Px(220)),
             BackColor = theme.ToolBack,
             ForeColor = theme.EditorFore,
-            BorderStyle = BorderStyle.FixedSingle,
+            BorderStyle = BorderStyle.None,
             DrawMode = DrawMode.OwnerDrawFixed,
             ItemHeight = Px(24),
             IntegralHeight = false,
@@ -86,7 +84,7 @@ internal sealed class ThemedFontDialog : Form
             Size = new Size(Px(170), Px(220)),
             BackColor = theme.ToolBack,
             ForeColor = theme.EditorFore,
-            BorderStyle = BorderStyle.FixedSingle,
+            BorderStyle = BorderStyle.None,
             DrawMode = DrawMode.OwnerDrawFixed,
             ItemHeight = Px(24),
             IntegralHeight = false,
@@ -103,7 +101,6 @@ internal sealed class ThemedFontDialog : Form
             Size = new Size(Px(480), Px(60)),
             BackColor = theme.ToolBack,
             ForeColor = theme.EditorFore,
-            BorderStyle = BorderStyle.FixedSingle,
             TextAlign = ContentAlignment.MiddleCenter,
             Text = "AaBbYyZz  أبجد هوز 123",
             AutoEllipsis = true,
@@ -119,7 +116,7 @@ internal sealed class ThemedFontDialog : Form
         AcceptButton = ok;
         CancelButton = cancel;
 
-        Controls.AddRange(new Control[] { familyLabel, _familyBox, _familyList, sizeLabel, _sizeBox, _sizeList, previewLabel, _preview, footer });
+        Controls.AddRange(new Control[] { familyLabel, familyFrame, _familyList, sizeLabel, _sizeBox, _sizeList, previewLabel, _preview, footer });
 
         FillFamilies(string.Empty);
         SelectFamily(family);
@@ -332,20 +329,12 @@ internal sealed class ThemedFontDialog : Form
 
     private Button MakeButton(string caption, DialogResult result, bool primary)
     {
-        var button = new Button
+        return new RoundButton(_theme, primary)
         {
             Text = caption,
             DialogResult = result,
-            FlatStyle = FlatStyle.Flat,
             Size = new Size(Px(92), Px(34)),
-            ForeColor = primary ? Color.White : _theme.MenuFore,
-            BackColor = primary ? _theme.Accent : _theme.TabInactiveBack,
-            UseVisualStyleBackColor = false,
         };
-        button.FlatAppearance.BorderColor = primary ? _theme.Accent : _theme.Border;
-        button.FlatAppearance.MouseOverBackColor = primary ? ControlPaint.Light(_theme.Accent, 0.15f) : _theme.MenuHover;
-        button.FlatAppearance.MouseDownBackColor = primary ? ControlPaint.Dark(_theme.Accent, 0.1f) : _theme.TabHoverBack;
-        return button;
     }
 
     private int Px(int value) => (int)Math.Round(value * DeviceDpi / 96.0);

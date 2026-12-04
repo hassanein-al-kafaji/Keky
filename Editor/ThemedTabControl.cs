@@ -64,6 +64,9 @@ public sealed class ThemedTabControl : TabControl
             }
 
             _showTabStrip = value;
+            // Headerless: paint it all ourselves. Letting the native control paint first drew its
+            // light frame, covered a moment later by PaintChrome: a white flash on every new tab.
+            SetStyle(ControlStyles.UserPaint, !value);
             Appearance = value ? TabAppearance.Normal : TabAppearance.FlatButtons;
             ShowToolTips = value;
             UpdateTabItemSize();
@@ -81,10 +84,22 @@ public sealed class ThemedTabControl : TabControl
     {
         base.WndProc(ref m);
 
-        if (m.Msg == WmPaint)
+        if (m.Msg == WmPaint && _showTabStrip)
         {
             PaintChrome();
         }
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        if (_showTabStrip)
+        {
+            base.OnPaint(e);
+            return;
+        }
+
+        // Only the thin band around the page shows; the page itself is a child window.
+        e.Graphics.Clear(_theme.EditorBack);
     }
 
     protected override void OnFontChanged(EventArgs e)
